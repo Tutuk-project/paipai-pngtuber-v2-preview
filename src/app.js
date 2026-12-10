@@ -1,4 +1,4 @@
-import { AudioEngine } from "./audio-engine.js?v=20261121-ui-reorg-1";
+import { AudioEngine } from "./audio-engine.js?v=20261210-obs-mic-route-1";
 import { AvatarRenderer, mergeRoomMemberOverrides, resolveRoomAvatarLayouts, resolveRoomBackgroundPreferences, sortRoomMembers } from "./avatar-renderer.js?v=20261121-collab-room-composite-1";
 
 const $ = (id) => document.getElementById(id);
@@ -1274,16 +1274,18 @@ async function startMicrophone(options = {}) {
         if (roomChannel) broadcastPlayerState(currentMicState);
       });
     }
-    await audio.start();
-    micEnabled = true;
+    const started = await audio.start();
+    micEnabled = started === true;
     updateMicToggleButtons();
-    $("micStateBadge").textContent = "Mic active";
-    await refreshAudioDevices();
+    $("micStateBadge").textContent = micEnabled ? "Mic active" : "Mic unavailable";
+    if (micEnabled) await refreshAudioDevices();
+    return micEnabled;
   } catch (error) {
     micEnabled = false;
     updateMicToggleButtons();
     $("micStateBadge").textContent = "Mic error";
-    showToast(`Mic belum bisa aktif: ${error.message}`, "error");
+    if (!silent) showToast(`Mic belum bisa aktif: ${error.message}`, "error");
+    return false;
   }
 }
 
@@ -2288,8 +2290,8 @@ async function generateOverlayLink(button = null) {
   try {
     // The clean OBS URL has no editor controls. Its mouth state is driven by
     // this Creator session's microphone over the room's Realtime channel.
-    // Keep Creator capture active as a Realtime fallback. The OBS page also
-    // requests its own microphone permission automatically when the source loads.
+    // Creator is the only microphone capture endpoint. OBS Browser Source receives
+    // idle/talking state over Realtime and never requests CEF microphone permission.
     if (!micEnabled) await startMicrophone();
     let room = currentRoom;
     if (!room) {
@@ -2339,8 +2341,8 @@ async function generateOverlayLink(button = null) {
     syncOverlayGeneratorButtons("Salin Link", false, "copy");
     $("overlayLinkDialog").showModal();
     showToast(micEnabled
-      ? "Link OBS siap. Creator mic aktif; OBS source juga akan meminta izin mic saat dimuat."
-      : "Link OBS siap. OBS source akan meminta izin mikrofon otomatis saat dimuat; Creator mic dapat menjadi fallback.", "success");
+      ? "Link OBS siap. Mikrofon Creator aktif; OBS menerima status suara melalui Realtime."
+      : "Link OBS siap, tetapi mikrofon Creator belum aktif. Aktifkan Mic di Creator agar avatar bereaksi terhadap suara.", micEnabled ? "success" : "error");
   } catch (error) {
     syncOverlayGeneratorButtons("Generate OBS Link", false, "generate");
     showToast(`OBS Link belum bisa dibuat: ${error.message}`, "error");

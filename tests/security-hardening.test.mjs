@@ -36,6 +36,24 @@ test("Admin bootstrap is serialized and restricted to a single Admin row", () =>
   assert.match(sql, /pg_advisory_xact_lock\(hashtext\('vio_bootstrap_admin'\)\)/i);
 });
 
+test("OBS link issuance extends the room lifetime until the room is explicitly closed", () => {
+  const edge = read("supabase/functions/vio-api/index.ts");
+  const start = edge.indexOf('if (action === "issue_room_overlay")');
+  const end = edge.indexOf('if (action === "overlay_poll")', start);
+  const handler = edge.slice(start, end);
+  assert.match(handler, /expires_at:\s*"9999-12-31T23:59:59\.999Z"/);
+  assert.match(handler, /persistent_until_room_closed:\s*true/);
+  assert.match(handler, /room\.status !== "active"/);
+});
+
+test("OBS overlay automatically recovers an expired anonymous viewer session without Creator login", () => {
+  const overlay = read("src/overlay.js");
+  assert.match(overlay, /supabase\.auth\.refreshSession\(\)/);
+  assert.match(overlay, /supabase\.auth\.signInAnonymously\(\)/);
+  assert.match(overlay, /if \(status === 401\)[\s\S]*?recoverOverlaySession\(\)/);
+  assert.doesNotMatch(overlay, /loginForm|usernameInput|pairingInput/);
+});
+
 test("OBS overlay API rejects expired rooms before registering overlay devices", () => {
   const edge = read("supabase/functions/vio-api/index.ts");
   const handler = edge.match(/if \(action === "overlay_connect"\)[\s\S]*?return json\(\{ ok: true, room:/)?.[0] || "";
@@ -208,14 +226,16 @@ test("layout ownership is enforced by client model updates, authenticated server
   assert.match(migration, /with check\s*\([\s\S]*user_id = vio_private\.vio_current_app_user_id\(\)[\s\S]*vio_private\.vio_is_room_member\(room_id\)/i);
 });
 
-test("OBS overlay automatically requests microphone access for Solo and Collaboration", () => {
+test("OBS Solo and Collaboration use Creator microphone capture instead of CEF microphone permissions", () => {
+  const app = read("src/app.js");
   const overlay = read("src/overlay.js");
   const html = read("overlay.html");
   const audio = read("src/audio-engine.js");
-  assert.match(overlay, /import \{ AudioEngine \} from "\.\/audio-engine\.js\?v=/);
-  assert.match(overlay, /if \(localMicUserId\) void startOverlayMicrophone\(\)/);
+  assert.match(app, /new AudioEngine/);
+  assert.match(app, /broadcastPlayerState\(currentMicState\)/);
+  assert.doesNotMatch(overlay, /getUserMedia|startOverlayMicrophone|AudioEngine/);
+  assert.match(overlay, /states\.set\(payload\.user_id, payload\.state\)/);
   assert.match(audio, /navigator\.mediaDevices\?\.getUserMedia/);
-  assert.match(overlay, /Creator-side state broadcasts/);
   assert.match(html, /<canvas id="stage"/);
   assert.doesNotMatch(html, /overlayMicToggle|overlayMicDevice|overlayControls/);
 });
@@ -243,11 +263,11 @@ test("overlay API returns room purpose for Solo or Collaboration rendering", () 
 });
 
 
-test("Solo overlay accepts Creator Talking broadcasts as a fallback even when local CEF mic capture starts", () => {
+test("Solo and Collaboration overlay always accept Creator microphone state broadcasts", () => {
   const overlay = read("src/overlay.js");
-  assert.match(overlay, /localMicActive && payload\.user_id === localMicUserId && payload\.state !== "talking"/);
+  assert.doesNotMatch(overlay, /localMicActive|startOverlayMicrophone/);
   assert.match(overlay, /states\.set\(payload\.user_id, payload\.state\)/);
-  assert.match(overlay, /startOverlayMicrophone/);
+  assert.match(overlay, /if \(\["idle", "talking"\]\.includes\(item\.state\)\)/);
 });
 
 
@@ -321,7 +341,8 @@ test("OBS overlay has no visible buttons or control panels in either mode", () =
   const overlay = read("src/overlay.js");
   assert.doesNotMatch(html, /<button|<select|overlay-controls|overlayControlsShow/);
   assert.match(html, /\.debug \.status,\.status\.is-visible\{display:block\}/);
-  assert.match(overlay, /if \(localMicUserId\) void startOverlayMicrophone\(\)/);
+  assert.doesNotMatch(overlay, /getUserMedia|startOverlayMicrophone|AudioEngine/);
+  assert.match(overlay, /states\.set\(payload\.user_id, payload\.state\)/);
 });
 
 test("Collaboration keeps a 1920x1080 shared stage; composition guides stay in Creator preview only", () => {
