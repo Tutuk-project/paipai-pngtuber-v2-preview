@@ -551,9 +551,8 @@ async function boot() {
       if (debugMode) setStatus(realtimeConnected ? "Realtime connected" : "Realtime unavailable · polling fallback active", !realtimeConnected);
       else clearStatus();
     }
-    // Microphone permission was requested automatically after the room host
-    // was resolved above. If capture is denied, Creator-side state broadcasts
-    // remain active and the browser permission must be granted in site settings.
+    // Creator owns microphone permission and capture. OBS consumes the
+    // resulting state broadcasts; no CEF microphone permission is required.
     if (refreshTimer) clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
       pollOverlayState().catch(error => { if (debugMode) setStatus("Polling overlay gagal: " + error.message, true); });
