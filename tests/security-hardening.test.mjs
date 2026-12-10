@@ -341,7 +341,8 @@ test("OBS overlay has no visible buttons or control panels in either mode", () =
   const overlay = read("src/overlay.js");
   assert.doesNotMatch(html, /<button|<select|overlay-controls|overlayControlsShow/);
   assert.match(html, /\.debug \.status,\.status\.is-visible\{display:block\}/);
-  assert.match(overlay, /if \(localMicUserId\) void startOverlayMicrophone\(\)/);
+  assert.doesNotMatch(overlay, /getUserMedia|startOverlayMicrophone|AudioEngine/);
+  assert.match(overlay, /states\.set\(payload\.user_id, payload\.state\)/);
 });
 
 test("Collaboration keeps a 1920x1080 shared stage; composition guides stay in Creator preview only", () => {
