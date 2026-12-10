@@ -1322,15 +1322,19 @@ Deno.serve(async (req) => {
     if (action === "issue_room_overlay") {
       const user = requireUser();
       const roomId = String(body.room_id || "");
-      const { data: member } = await db.from("vio_room_members").select("user_id").eq("room_id", roomId).eq("user_id", user.id).maybeSingle();
+      const { data: room, error: roomError } = await db.from("vio_rooms").select("id,status").eq("id", roomId).maybeSingle();
+      if (roomError) throw roomError;
+      if (!room || room.status !== "active") return json({ ok: false, error: "Room is not active. Create or rejoin an active room before generating an OBS link." }, 409);
+      const { data: member, error: memberError } = await db.from("vio_room_members").select("user_id").eq("room_id", roomId).eq("user_id", user.id).maybeSingle();
+      if (memberError) throw memberError;
       if (!member) return json({ ok: false, error: "Only a room member can create its overlay link." }, 403);
       const token = randomCode(40);
       const { error: revokeError } = await db.from("vio_overlay_devices").delete().eq("room_id", roomId);
       if (revokeError) throw revokeError;
-      const { error } = await db.from("vio_rooms").update({ overlay_token_hash: await sha256(token) }).eq("id", roomId);
+      const { error } = await db.from("vio_rooms").update({ overlay_token_hash: await sha256(token), expires_at: "9999-12-31T23:59:59.999Z" }).eq("id", roomId).eq("status", "active");
       if (error) throw error;
-      await audit(db, user.id, null, "room_overlay_issued", { room_id: roomId });
-      return json({ ok: true, room_id: roomId, overlay_token: token });
+      await audit(db, user.id, null, "room_overlay_issued", { room_id: roomId, persistent_until_room_closed: true });
+      return json({ ok: true, room_id: roomId, overlay_token: token, persistent: true });
     }
 
     if (action === "overlay_poll") {
