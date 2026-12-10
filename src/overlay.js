@@ -1,5 +1,4 @@
 import { AvatarRenderer, resolveRoomAvatarLayouts, resolveRoomAvatarPreferences, resolveRoomBackgroundPreferences, sortRoomMembers } from "./avatar-renderer.js?v=20261121-collab-room-composite-1";
-import { AudioEngine } from "./audio-engine.js?v=20261121-ui-reorg-1";
 
 let config;
 let supabase;
@@ -7,9 +6,7 @@ let channel;
 let roomId;
 let overlayToken;
 let roomPurpose = "collaboration";
-let localMicEngine = null;
 let localMicUserId = null;
-let localMicActive = false;
 let members = [];
 let refreshTimer = 0;
 let assetRefreshTimer = 0;
@@ -30,7 +27,7 @@ let centerGuideEnabled = params.get("centerGuide") === "1";
 let gridEnabled = params.get("grid") === "1";
 let realtimeConnected = false;
 let pollEndpointSupported = null;
-const BUILD_ID = "OBS-HUD-2026-11-21-r3";
+const BUILD_ID = "OBS-HUD-2026-12-10-r1";
 let debugHud = null;
 let debugHudTimer = 0;
 let realtimeStatus = "NOT_CONNECTED";
@@ -129,9 +126,30 @@ function clearStatus() {
   statusEl.textContent = "";
 }
 
+async function invokeOverlayFunction(action, payload) {
+  return supabase.functions.invoke(config.edgeFunctionName || "vio-api", { body: { action, ...payload } });
+}
+
+async function recoverOverlaySession() {
+  const refreshed = await supabase.auth.refreshSession();
+  if (!refreshed.error && refreshed.data?.session) {
+    authRefreshStatus = "recovered · " + debugTime(Date.now());
+    return;
+  }
+  await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+  const { data, error } = await supabase.auth.signInAnonymously();
+  if (error || !data?.session) throw new Error(`Sesi viewer OBS tidak dapat dipulihkan otomatis: ${error?.message || "anonymous session missing"}`);
+  authRefreshStatus = "anonymous session renewed · " + debugTime(Date.now());
+}
+
 async function api(action, payload = {}) {
   const startedAt = Date.now();
-  const { data, error } = await supabase.functions.invoke(config.edgeFunctionName || "vio-api", { body: { action, ...payload } });
+  let { data, error } = await invokeOverlayFunction(action, payload);
+  const status = error?.context instanceof Response ? error.context.status : 0;
+  if (status === 401) {
+    await recoverOverlaySession();
+    ({ data, error } = await invokeOverlayFunction(action, payload));
+  }
   if (action === "overlay_poll" || action === "overlay_connect") {
     const response = error?.context instanceof Response ? error.context : null;
     lastPollResult = {
@@ -148,7 +166,17 @@ async function api(action, payload = {}) {
     };
     renderDebugHud();
   }
-  if (error) throw new Error(error.message || `Supabase request failed: ${action}`);
+  if (error) {
+    let message = error.message || `Supabase request failed: ${action}`;
+    try {
+      if (error.context instanceof Response) {
+        const body = await error.context.clone().json();
+        if (body?.error) message = body.error;
+        if (body?.code) message = `[${body.code}] ${message}`;
+      }
+    } catch {}
+    throw new Error(message);
+  }
   if (!data?.ok) throw new Error(data?.error || `Overlay API failed: ${action}`);
   return data;
 }
@@ -206,45 +234,6 @@ function ensurePlayerRenderer(member, stageWidth = canvas.width, memberIndex = 0
   return entry;
 }
 
-
-function updateLocalMicState(state) {
-  if (!localMicUserId || !["idle", "talking"].includes(state)) return;
-  states.set(localMicUserId, state);
-  const member = members.find(item => item.user_id === localMicUserId);
-  if (member) member.state = state;
-  render();
-}
-
-async function startOverlayMicrophone() {
-  if (!localMicUserId || localMicEngine) return;
-  const host = members.find(member => member.user_id === localMicUserId);
-  // Request microphone capture as soon as the OBS source resolves its host identity.
-  localMicEngine = new AudioEngine({
-    deviceId: host?.preferences?.deviceId || "",
-    sensitivity: Number(host?.preferences?.sensitivity ?? 1),
-    boostDb: Number(host?.preferences?.boostDb ?? 6)
-  });
-  localMicEngine.addEventListener("state", event => updateLocalMicState(event.detail.state));
-  localMicEngine.addEventListener("status", event => {
-    const { status, error } = event.detail;
-    if (debugMode) setStatus(
-      status === "active" ? "Solo mic active · clean overlay" : `Solo mic ${status}${error?.message ? `: ${error.message}` : ""}`,
-      status === "error",
-      true
-    );
-  });
-  try {
-    await localMicEngine.start();
-    localMicActive = true;
-    updateLocalMicState(localMicEngine.state || "idle");
-    if (debugMode) setStatus("Overlay microphone active", false, true);
-  } catch (error) {
-    localMicActive = false;
-    localMicEngine = null;
-    console.warn("OBS overlay microphone capture unavailable:", error);
-    setStatus("Mic tidak tersedia: " + error.message + ". Izinkan mikrofon untuk halaman overlay di pengaturan browser/OBS, lalu muat ulang source.", true, true);
-  }
-}
 
 function drawCompositionGrid(context, width, height) {
   context.save();
@@ -362,7 +351,7 @@ async function pollOverlayState() {
   for (const item of incoming) {
     const member = members.find(entry => entry.user_id === item.user_id);
     if (!member) continue;
-    if (!(localMicActive && item.user_id === localMicUserId) && ["idle", "talking"].includes(item.state)) {
+    if (["idle", "talking"].includes(item.state)) {
       states.set(item.user_id, item.state);
       member.state = item.state;
     }
@@ -424,9 +413,7 @@ async function refreshMembers() {
     }
   }
   members.forEach(member => {
-    const state = localMicActive && member.user_id === localMicUserId
-      ? (states.get(member.user_id) || "idle")
-      : (member.state || "idle");
+    const state = states.get(member.user_id) || member.state || "idle";
     states.set(member.user_id, state);
     ensurePlayerRenderer(member, canvas.width, members.indexOf(member));
   });
@@ -448,7 +435,7 @@ async function refreshMembers() {
     return;
   }
   clearStatus();
-  if (debugMode) setStatus(`Connected · ${members.length} participant(s) · Vio Studio v2.0`, false);
+  if (debugMode) setStatus(`Connected · ${members.length} participant(s) · Vio Studio v2.0.1`, false);
 }
 
 async function boot() {
@@ -508,20 +495,12 @@ async function boot() {
     });
     setStatus("Memuat peserta dan aset avatar…");
     await refreshMembers();
-    // Every Solo and Collaboration overlay requests microphone access as soon
-    // as the host identity is known. The browser/CEF permission prompt is the
-    // only valid way to authorize capture; Creator broadcasts remain fallback.
-    if (localMicUserId) void startOverlayMicrophone();
     channel = supabase.channel(`room:${roomId}`, { config: { private: true } })
       .on("broadcast", { event: "player-state" }, ({ payload }) => {
         if (!payload?.user_id || !["idle", "talking"].includes(payload.state)) return;
         const seq = Number(payload.seq) || 0;
         if (seq && seq <= (stateSequences.get(payload.user_id) || 0)) return;
         if (seq) stateSequences.set(payload.user_id, seq);
-        // Prefer the local OBS mic for "idle", but never suppress a Creator-side
-        // "talking" signal: CEF may report a live stream while failing to deliver
-        // real microphone samples or may be bound to a different input device.
-        if (localMicActive && payload.user_id === localMicUserId && payload.state !== "talking") return;
         states.set(payload.user_id, payload.state);
         render();
       })
@@ -610,7 +589,4 @@ window.addEventListener("pagehide", () => {
   if (compositeRaf) cancelAnimationFrame(compositeRaf);
   compositeRaf = 0;
   for (const entry of playerRenderers.values()) entry.renderer.stop();
-  void localMicEngine?.stop().catch(() => {});
-  localMicEngine = null;
-  localMicActive = false;
 });
