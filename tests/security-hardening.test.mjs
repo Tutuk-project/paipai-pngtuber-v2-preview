@@ -541,3 +541,13 @@ test("OBS Solo renderer applies complete member preferences before its direct re
   assert.ok(renderer.indexOf("renderer.setPreferences(spriteProfile)") < renderer.indexOf("renderer.setAssets(assets)"));
   assert.ok(renderer.includes("drawDirectlyToStage"));
 });
+
+
+test("OBS polling includes state_updated_at and expires stale persisted talking states", () => {
+  const edge = read("supabase/functions/vio-api/index.ts");
+  const overlay = read("src/overlay.js");
+  const poll = edge.slice(edge.indexOf('if (action === "overlay_poll")'), edge.indexOf('if (action === "overlay_connect")'));
+  assert.match(poll, /state_updated_at/);
+  assert.match(overlay, /Date\.parse\(item\.state_updated_at/);
+  assert.match(overlay, /stateIsFresh/);
+});
