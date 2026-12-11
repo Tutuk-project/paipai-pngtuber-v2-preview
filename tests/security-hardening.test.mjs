@@ -384,8 +384,8 @@ test("Solo and Collaboration OBS outputs are menu-free and Collaboration size fo
 test("AudioEngine reduces mic detection latency without removing noise gating", () => {
   const audio = read("src/audio-engine.js");
   assert.match(audio, /this\.analyser\.fftSize = 1024/);
-  assert.match(audio, /hangoverMs: 140/);
-  assert.match(audio, /this\.level = this\.level \* 0\.45 \+ rms \* 0\.55/);
+  assert.match(audio, /hangoverMs: 280/);
+  assert.match(audio, /this\.level = this\.level \* 0\.25 \+ rms \* 0\.75/);
   assert.match(audio, /this\.noiseFloor \* this\.options\.noiseMultiplier/);
   assert.match(audio, /now - this\.lastEmit\) > 25/);
 });
