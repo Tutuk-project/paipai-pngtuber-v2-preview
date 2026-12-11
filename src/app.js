@@ -1,4 +1,4 @@
-import { AudioEngine } from "./audio-engine.js?v=20261210-obs-mic-route-1";
+import { AudioEngine } from "./audio-engine.js?v=20261211-mic-state-fix-1";
 import { AvatarRenderer, mergeRoomMemberOverrides, resolveRoomAvatarLayouts, resolveRoomBackgroundPreferences, sortRoomMembers } from "./avatar-renderer.js?v=20261121-collab-room-composite-1";
 
 const $ = (id) => document.getElementById(id);
@@ -39,6 +39,7 @@ let roomOverrides = { scale: 1, x: 0, y: 0, sensitivity: 1, boostDb: 6, deviceId
 let renderFrame = 0;
 let lastRoomStageFrame = 0;
 let playerSequence = 0;
+let playerStateWriteChain = Promise.resolve();
 let layoutSequence = 0;
 let roomLayoutSaveTimer = 0;
 let roomLayoutSaveInFlight = null;
@@ -1951,12 +1952,17 @@ async function subscribeRoom(roomId) {
 async function broadcastPlayerState(state) {
   if (!roomChannel || !currentRoom) return;
   const payload = { user_id: currentUser.id, state, seq: ++playerSequence, at: Date.now() };
-  const results = await Promise.allSettled([
-    roomChannel.send({ type: "broadcast", event: "player-state", payload }),
-    api("set_room_state", { room_id: currentRoom.id, state }),
-  ]);
-  const failed = results.find(result => result.status === "rejected");
-  if (failed) console.warn("Room state sync partially failed:", failed.reason);
+  // Broadcast immediately for low latency. Persist in invocation order so an older
+  // idle write can never finish after and overwrite a newer talking write.
+  const realtimeWrite = roomChannel.send({ type: "broadcast", event: "player-state", payload });
+  const databaseWrite = playerStateWriteChain.catch(() => {}).then(() =>
+    api("set_room_state", { room_id: currentRoom.id, state })
+  );
+  playerStateWriteChain = databaseWrite;
+  const results = await Promise.allSettled([realtimeWrite, databaseWrite]);
+  for (const result of results) {
+    if (result.status === "rejected") console.warn("Room state sync partially failed:", result.reason);
+  }
 }
 
 async function broadcastPlayerLayout() {
