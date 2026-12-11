@@ -1348,10 +1348,10 @@ Deno.serve(async (req) => {
         return json({ ok: false, error: "Overlay link is invalid or room is closed or expired." }, 403);
       }
       const { data: rows, error: memberError } = await db.from("vio_room_members")
-        .select("user_id,is_host,joined_at,state,vio_room_overrides(overrides,updated_at)").eq("room_id", roomId).order("is_host", { ascending: false }).order("joined_at", { ascending: true }).order("user_id", { ascending: true });
+        .select("user_id,is_host,joined_at,state,state_updated_at,vio_room_overrides(overrides,updated_at)").eq("room_id", roomId).order("is_host", { ascending: false }).order("joined_at", { ascending: true }).order("user_id", { ascending: true });
       if (memberError) throw memberError;
       return json({ ok: true, members: (rows || []).map((member: any) => ({
-        user_id: member.user_id, is_host: member.is_host, joined_at: member.joined_at, state: member.state || "idle",
+        user_id: member.user_id, is_host: member.is_host, joined_at: member.joined_at, state: member.state || "idle", state_updated_at: member.state_updated_at,
         overrides: member.vio_room_overrides?.[0]?.overrides || {},
         updated_at: member.vio_room_overrides?.[0]?.updated_at || null
       })) });
