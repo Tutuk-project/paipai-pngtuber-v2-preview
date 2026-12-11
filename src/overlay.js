@@ -14,6 +14,8 @@ let compositeRaf = 0;
 let lastCompositeFrame = 0;
 const states = new Map();
 const stateSequences = new Map();
+const stateLeaseTimers = new Map();
+const TALKING_LEASE_MS = 2200;
 const layoutSequences = new Map();
 const playerRenderers = new Map();
 let roomBackgroundRenderer = null;
@@ -27,7 +29,7 @@ let centerGuideEnabled = params.get("centerGuide") === "1";
 let gridEnabled = params.get("grid") === "1";
 let realtimeConnected = false;
 let pollEndpointSupported = null;
-const BUILD_ID = "OBS-HUD-2026-12-11-r1";
+const BUILD_ID = "OBS-HUD-2026-12-11-r2";
 let debugHud = null;
 let debugHudTimer = 0;
 let realtimeStatus = "NOT_CONNECTED";
@@ -354,8 +356,11 @@ async function pollOverlayState() {
     // A poll may have started before a newer Realtime event and arrive afterward.
     // Never let the slower DB snapshot overwrite live state while Realtime is healthy.
     if (!realtimeConnected && ["idle", "talking"].includes(item.state)) {
-      states.set(item.user_id, item.state);
-      member.state = item.state;
+      const stateAt = Date.parse(item.state_updated_at || "");
+      const stateIsFresh = item.state === "idle" || (Number.isFinite(stateAt) && Date.now() - stateAt <= TALKING_LEASE_MS);
+      const nextState = stateIsFresh ? item.state : "idle";
+      states.set(item.user_id, nextState);
+      member.state = nextState;
     }
     const nextOverrides = item.overrides || {};
     member.overrides_updated_at = item.overrides_updated_at || item.updated_at || member.overrides_updated_at || null;
@@ -373,6 +378,12 @@ async function refreshMembers() {
   const result = await api("overlay_connect", { room_id: roomId, overlay_token: overlayToken });
   roomPurpose = result.room?.purpose || roomPurpose;
   members = roomPurpose === "collaboration" ? sortRoomMembers(result.members || []) : (result.members || []);
+  // Never restore a stale persisted "talking" value when an OBS browser opens.
+  // Live speech is accepted only from fresh Realtime broadcasts with a renewable lease.
+  for (const member of members) {
+    if (!states.has(member.user_id)) states.set(member.user_id, "idle");
+    member.state = states.get(member.user_id);
+  }
   if (roomPurpose === "collaboration") {
     const presentIds = new Set(Object.keys(channel?.presenceState?.() || {}));
     for (const member of members) {
@@ -504,6 +515,21 @@ async function boot() {
         if (seq && seq <= (stateSequences.get(payload.user_id) || 0)) return;
         if (seq) stateSequences.set(payload.user_id, seq);
         states.set(payload.user_id, payload.state);
+        const previousTimer = stateLeaseTimers.get(payload.user_id);
+        if (previousTimer) clearTimeout(previousTimer);
+        stateLeaseTimers.delete(payload.user_id);
+        if (payload.state === "talking") {
+          // A talking state is valid only while the Creator keeps renewing its lease.
+          const leaseTimer = setTimeout(() => {
+            if (states.get(payload.user_id) !== "talking") return;
+            states.set(payload.user_id, "idle");
+            stateLeaseTimers.delete(payload.user_id);
+            render();
+          }, TALKING_LEASE_MS);
+          stateLeaseTimers.set(payload.user_id, leaseTimer);
+        }
+        lastBroadcastReceived = { at: Date.now(), member_id: payload.user_id, state: payload.state, seq, heartbeat: payload.heartbeat === true };
+        renderDebugHud();
         render();
       })
       .on("broadcast", { event: "player-layout" }, ({ payload }) => {
@@ -589,5 +615,7 @@ window.addEventListener("pagehide", () => {
   if (debugHudTimer) clearInterval(debugHudTimer);
   if (compositeRaf) cancelAnimationFrame(compositeRaf);
   compositeRaf = 0;
+  for (const timer of stateLeaseTimers.values()) clearTimeout(timer);
+  stateLeaseTimers.clear();
   for (const entry of playerRenderers.values()) entry.renderer.stop();
 });

@@ -88,7 +88,7 @@ test("Solo OBS URL resolves from the deployed page root and overlay errors remai
   assert.match(app, /new URL\("overlay\.html", document\.baseURI\)/);
   assert.doesNotMatch(app, /new URL\("\.\.\/overlay\.html", import\.meta\.url\)/);
   assert.match(overlayPage, /\.status\.is-visible\{display:block\}/);
-  assert.match(read("index.html"), /v2\.0\.2/);
+  assert.match(read("index.html"), /v2\.0\.3/);
 });
 
 test("Solo OBS URL uses WebView-compatible query credentials and consumes them after boot", () => {
@@ -104,7 +104,7 @@ test("Solo OBS URL uses WebView-compatible query credentials and consumes them a
   assert.match(overlay, /cleanParams\.delete\("token"\)/);
   assert.match(overlay, /history\.replaceState\(window\.history\.state, "", cleanUrl\)/);
   assert.match(overlay, /linkParams\.get\("room"\)/);
-  assert.match(overlayPage, /20261211-mic-state-fix-1/);
+  assert.match(overlayPage, /20261211-talking-lease-1/);
 });
 
 test("collaboration preview and OBS overlay both render per-member accessories", () => {
@@ -557,4 +557,16 @@ test("accessory editor has declared pointer state, independent transform control
   assert.match(edge, /"w", "h", "rotation"/);
   assert.ok(edge.includes("vio_character_accessories(id,name,storage_path,bucket_id,x,y,w,h,rotation"));
   assert.match(edge, /rotation: item\.rotation \|\| 0/);
+});
+
+
+test("OBS talking state is lease-based and cannot remain animated after Creator heartbeat stops", () => {
+  const app = read("src/app.js"), overlay = read("src/overlay.js");
+  assert.match(app, /function startPlayerHeartbeat\(\)/);
+  assert.match(app, /heartbeat: true/);
+  assert.match(app, /}, 600\)/);
+  assert.match(overlay, /const TALKING_LEASE_MS = 2200/);
+  assert.match(overlay, /stateLeaseTimers\.set\(payload\.user_id, leaseTimer\)/);
+  assert.match(overlay, /states\.set\(payload\.user_id, "idle"\)/);
+  assert.match(overlay, /Never restore a stale persisted "talking" value/);
 });

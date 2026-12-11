@@ -1,4 +1,4 @@
-import { AudioEngine } from "./audio-engine.js?v=20261211-mic-state-fix-1";
+import { AudioEngine } from "./audio-engine.js?v=20261211-talking-lease-1";
 import { AvatarRenderer, mergeRoomMemberOverrides, resolveRoomAvatarLayouts, resolveRoomBackgroundPreferences, sortRoomMembers } from "./avatar-renderer.js?v=20261121-collab-room-composite-1";
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +40,8 @@ let renderFrame = 0;
 let lastRoomStageFrame = 0;
 let playerSequence = 0;
 let playerStateWriteChain = Promise.resolve();
+let playerHeartbeatTimer = 0;
+let lastHeartbeatDbWriteAt = 0;
 let layoutSequence = 0;
 let roomLayoutSaveTimer = 0;
 let roomLayoutSaveInFlight = null;
@@ -1949,11 +1951,44 @@ async function subscribeRoom(roomId) {
   }));
 }
 
+function stopPlayerHeartbeat() {
+  if (playerHeartbeatTimer) clearInterval(playerHeartbeatTimer);
+  playerHeartbeatTimer = 0;
+  lastHeartbeatDbWriteAt = 0;
+}
+
+function startPlayerHeartbeat() {
+  if (playerHeartbeatTimer) return;
+  const heartbeatRoomId = currentRoom?.id;
+  playerHeartbeatTimer = setInterval(() => {
+    if (!roomChannel || !currentRoom || currentRoom.id !== heartbeatRoomId || currentMicState !== "talking") {
+      stopPlayerHeartbeat();
+      return;
+    }
+    const at = Date.now();
+    const payload = { user_id: currentUser.id, state: "talking", seq: ++playerSequence, at, heartbeat: true };
+    roomChannel.send({ type: "broadcast", event: "player-state", payload })
+      .then(result => { if (result !== "ok") console.warn("Talking heartbeat was not acknowledged:", result); })
+      .catch(error => console.warn("Talking heartbeat failed:", error));
+    // Keep the database fallback fresh without writing on every animation frame.
+    if (at - lastHeartbeatDbWriteAt >= 1200) {
+      lastHeartbeatDbWriteAt = at;
+      const write = playerStateWriteChain.catch(() => {}).then(() =>
+        api("set_room_state", { room_id: heartbeatRoomId, state: "talking" })
+      );
+      playerStateWriteChain = write;
+      write.catch(error => console.warn("Talking heartbeat persistence failed:", error));
+    }
+  }, 600);
+}
+
 async function broadcastPlayerState(state) {
   if (!roomChannel || !currentRoom) return;
+  if (state === "talking") startPlayerHeartbeat();
+  else stopPlayerHeartbeat();
   const payload = { user_id: currentUser.id, state, seq: ++playerSequence, at: Date.now() };
   // Broadcast immediately for low latency. Persist in invocation order so an older
-  // idle write can never finish after and overwrite a newer talking write.
+  // idle write can never finish after a newer talking write.
   const realtimeWrite = roomChannel.send({ type: "broadcast", event: "player-state", payload });
   const databaseWrite = playerStateWriteChain.catch(() => {}).then(() =>
     api("set_room_state", { room_id: currentRoom.id, state })
