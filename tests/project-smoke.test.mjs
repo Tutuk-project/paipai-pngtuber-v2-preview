@@ -88,7 +88,7 @@ test("Solo OBS URL resolves from the deployed page root and overlay errors remai
   assert.match(app, /new URL\("overlay\.html", document\.baseURI\)/);
   assert.doesNotMatch(app, /new URL\("\.\.\/overlay\.html", import\.meta\.url\)/);
   assert.match(overlayPage, /\.status\.is-visible\{display:block\}/);
-  assert.match(read("index.html"), /v2\.0\.1/);
+  assert.match(read("index.html"), /v2\.0\.2/);
 });
 
 test("Solo OBS URL uses WebView-compatible query credentials and consumes them after boot", () => {
@@ -104,7 +104,7 @@ test("Solo OBS URL uses WebView-compatible query credentials and consumes them a
   assert.match(overlay, /cleanParams\.delete\("token"\)/);
   assert.match(overlay, /history\.replaceState\(window\.history\.state, "", cleanUrl\)/);
   assert.match(overlay, /linkParams\.get\("room"\)/);
-  assert.match(overlayPage, /20261210-obs-mic-route-1/);
+  assert.match(overlayPage, /20261211-mic-state-fix-1/);
 });
 
 test("collaboration preview and OBS overlay both render per-member accessories", () => {
