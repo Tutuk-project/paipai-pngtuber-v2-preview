@@ -558,3 +558,15 @@ test("accessory editor has declared pointer state, independent transform control
   assert.ok(edge.includes("vio_character_accessories(id,name,storage_path,bucket_id,x,y,w,h,rotation"));
   assert.match(edge, /rotation: item\.rotation \|\| 0/);
 });
+
+
+test("OBS talking state is lease-based and cannot remain animated after Creator heartbeat stops", () => {
+  const app = read("src/app.js"), overlay = read("src/overlay.js");
+  assert.match(app, /function startPlayerHeartbeat\(\)/);
+  assert.match(app, /heartbeat: true/);
+  assert.match(app, /}, 600\)/);
+  assert.match(overlay, /const TALKING_LEASE_MS = 2200/);
+  assert.match(overlay, /stateLeaseTimers\.set\(payload\.user_id, leaseTimer\)/);
+  assert.match(overlay, /states\.set\(payload\.user_id, "idle"\)/);
+  assert.match(overlay, /Never restore a stale persisted "talking" value/);
+});
