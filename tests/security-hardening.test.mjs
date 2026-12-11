@@ -267,7 +267,7 @@ test("Solo and Collaboration overlay always accept Creator microphone state broa
   const overlay = read("src/overlay.js");
   assert.doesNotMatch(overlay, /localMicActive|startOverlayMicrophone/);
   assert.match(overlay, /states\.set\(payload\.user_id, payload\.state\)/);
-  assert.match(overlay, /if \(\["idle", "talking"\]\.includes\(item\.state\)\)/);
+  assert.match(overlay, /if \(!realtimeConnected && \["idle", "talking"\]\.includes\(item\.state\)\)/);
 });
 
 
