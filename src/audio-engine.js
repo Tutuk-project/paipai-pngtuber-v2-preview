@@ -9,10 +9,10 @@ export class AudioEngine extends EventTarget {
       deviceId: "",
       boostDb: 6,
       sensitivity: 1,
-      minThreshold: 0.010,
-      noiseMultiplier: 3.2,
-      hangoverMs: 140,
-      calibrationMs: 650,
+      minThreshold: 0.003,
+      noiseMultiplier: 2.2,
+      hangoverMs: 280,
+      calibrationMs: 500,
       preferredAutoGainControl: true,
       preferredNoiseSuppression: true,
       preferredEchoCancellation: true,
@@ -26,7 +26,7 @@ export class AudioEngine extends EventTarget {
     this.samples = null;
     this.raf = 0;
     this.state = "idle";
-    this.noiseFloor = 0.003;
+    this.noiseFloor = 0.002;
     this.level = 0;
     this.speaking = false;
     this.releaseAt = 0;
@@ -172,18 +172,21 @@ export class AudioEngine extends EventTarget {
     let sum = 0;
     for (const sample of this.samples) sum += sample * sample;
     const rms = Math.sqrt(sum / this.samples.length);
-    this.level = this.level * 0.45 + rms * 0.55;
+    // Favor attack speed so quiet speech is not averaged away before thresholding.
+    this.level = this.level * 0.25 + rms * 0.75;
     const now = performance.now();
     const calibrating = now < this.calibrationUntil;
-    const adaptationCeiling = Math.max(this.options.minThreshold * 1.7, this.noiseFloor * 3.2);
+    // Only adapt from near-silence. The previous 0.017 RMS ceiling could classify
+    // quiet speech as room noise during calibration and raise the threshold above
+    // the speaker level, causing a brief Talking state followed by permanent Idle.
+    const adaptationCeiling = Math.max(0.0025, this.noiseFloor * 1.45);
     const lowActivity = this.level < adaptationCeiling;
-    if (lowActivity && !this.speaking) {
-      // Track room noise slowly after initial calibration without learning ordinary speech.
-      const rate = calibrating ? 0.045 : 0.004;
-      this.noiseFloor = Math.min(0.08, this.noiseFloor * (1 - rate) + this.level * rate);
+    if (lowActivity && !this.speaking && !calibrating) {
+      const rate = 0.002;
+      this.noiseFloor = Math.max(0.0005, Math.min(0.04, this.noiseFloor * (1 - rate) + this.level * rate));
     }
     const base = Math.max(this.options.minThreshold, this.noiseFloor * this.options.noiseMultiplier);
-    const threshold = Math.max(0.003, Math.min(0.12, base / Math.max(0.45, Math.min(2.5, Number(this.options.sensitivity) || 1))));
+    const threshold = Math.max(0.002, Math.min(0.08, base / Math.max(0.45, Math.min(2.5, Number(this.options.sensitivity) || 1))));
     const attack = threshold;
     const release = threshold * 0.68;
     if (this.level >= attack) {
@@ -193,7 +196,12 @@ export class AudioEngine extends EventTarget {
       if (!this.releaseAt) this.releaseAt = now;
       if (now - this.releaseAt >= this.options.hangoverMs) this.speaking = false;
     }
-    this.dispatchEvent(new CustomEvent("meter", { detail: { level: this.level, threshold, noiseFloor: this.noiseFloor, calibrating } }));
+    this.dispatchEvent(new CustomEvent("meter", { detail: {
+      level: this.level, threshold, noiseFloor: this.noiseFloor, calibrating,
+      rawRms: rms, trackState: this.stream?.getAudioTracks?.()[0]?.readyState || "missing",
+      trackMuted: this.stream?.getAudioTracks?.()[0]?.muted ?? null,
+      contextState: this.context?.state || "missing"
+    } }));
     const state = this.speaking ? "talking" : "idle";
     if (state !== this.state && (now - this.lastEmit) > 25) {
       this.state = state;
