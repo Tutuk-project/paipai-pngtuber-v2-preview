@@ -27,7 +27,7 @@ let centerGuideEnabled = params.get("centerGuide") === "1";
 let gridEnabled = params.get("grid") === "1";
 let realtimeConnected = false;
 let pollEndpointSupported = null;
-const BUILD_ID = "OBS-HUD-2026-12-10-r1";
+const BUILD_ID = "OBS-HUD-2026-12-11-r1";
 let debugHud = null;
 let debugHudTimer = 0;
 let realtimeStatus = "NOT_CONNECTED";
@@ -351,7 +351,9 @@ async function pollOverlayState() {
   for (const item of incoming) {
     const member = members.find(entry => entry.user_id === item.user_id);
     if (!member) continue;
-    if (["idle", "talking"].includes(item.state)) {
+    // A poll may have started before a newer Realtime event and arrive afterward.
+    // Never let the slower DB snapshot overwrite live state while Realtime is healthy.
+    if (!realtimeConnected && ["idle", "talking"].includes(item.state)) {
       states.set(item.user_id, item.state);
       member.state = item.state;
     }
